@@ -39,4 +39,32 @@ const toAbsoluteDate = (relativeDate: RelativeDate): Date => {
   return date;
 };
 
+export function startOfDayInTimeZone(dateStr: string, timeZone: string): Date {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  let guess = Date.UTC(year, month - 1, day);
+  const target = guess;
+  for (let i = 0; i < 2; i++) {
+    const parts: Record<string, string> = {};
+    for (const p of fmt.formatToParts(new Date(guess))) parts[p.type] = p.value;
+    const wall = Date.UTC(
+      +parts.year,
+      +parts.month - 1,
+      +parts.day,
+      +parts.hour,
+      +parts.minute,
+    );
+    guess += target - wall;
+  }
+  return new Date(guess);
+}
+
 export { parseRelativeDate, toAbsoluteDate };

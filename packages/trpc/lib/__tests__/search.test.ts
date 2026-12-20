@@ -746,3 +746,166 @@ describe("getBookmarkIdsFromMatcher", () => {
     );
   });
 });
+
+describe("timezone-aware date matchers", () => {
+  let tzCtx: AuthedContext;
+
+  beforeEach(async () => {
+    const db = getInMemoryDB(true);
+    const userId = "tz-user";
+
+    await db.insert(users).values({
+      id: userId,
+      name: "TZ User",
+      email: "tz@example.com",
+      role: "user",
+      timezone: "Asia/Tokyo",
+    });
+
+    await db.insert(bookmarks).values([
+      {
+        id: "tz-b1",
+        type: BookmarkTypes.LINK,
+        userId,
+        archived: false,
+        favourited: false,
+        createdAt: new Date("2024-01-14T23:00:00Z"),
+      },
+      {
+        id: "tz-b2",
+        type: BookmarkTypes.LINK,
+        userId,
+        archived: false,
+        favourited: false,
+        createdAt: new Date("2024-01-15T16:00:00Z"),
+      },
+    ]);
+
+    tzCtx = {
+      user: { id: userId, role: "user" },
+      db,
+      req: { ip: null },
+    };
+  });
+
+  it("after: includes a bookmark that falls on the target day in the user's timezone", async () => {
+    const result = await getBookmarkIdsFromMatcher(tzCtx, {
+      type: "dateAfter",
+      dateAfter: new Date("2024-01-15"),
+      inverse: false,
+    });
+    expect(result.sort()).toEqual(["tz-b1", "tz-b2"]);
+  });
+
+  it("before: excludes a bookmark that falls on the next day in the user's timezone", async () => {
+    const result = await getBookmarkIdsFromMatcher(tzCtx, {
+      type: "dateBefore",
+      dateBefore: new Date("2024-01-15"),
+      inverse: false,
+    });
+    expect(result).toEqual(["tz-b1"]);
+  });
+});
+
+describe("issue #3574: after:/before: use the user's timezone (Asia/Kolkata repro)", () => {
+  let kolkataCtx: AuthedContext;
+
+  beforeEach(async () => {
+    const db = getInMemoryDB(true);
+    const userId = "kolkata-user";
+
+    await db.insert(users).values({
+      id: userId,
+      name: "Kolkata User",
+      email: "kolkata@example.com",
+      role: "user",
+      timezone: "Asia/Kolkata",
+    });
+
+    await db.insert(bookmarks).values({
+      id: "k-b1",
+      type: BookmarkTypes.LINK,
+      userId,
+      archived: false,
+      favourited: false,
+      // 2026-12-18T19:30:00Z = 2026-12-19T01:00:00+05:30 — card shows Dec 19
+      createdAt: new Date("2026-12-18T19:30:00Z"),
+    });
+
+    kolkataCtx = {
+      user: { id: userId, role: "user" },
+      db,
+      req: { ip: null },
+    };
+  });
+
+  it("after:2026-12-19 returns the Dec-19 bookmark", async () => {
+    const result = await getBookmarkIdsFromMatcher(kolkataCtx, {
+      type: "dateAfter",
+      dateAfter: new Date("2026-12-19"),
+      inverse: false,
+    });
+    expect(result).toEqual(["k-b1"]);
+  });
+
+  it("before:2026-12-18 does not return the Dec-19 bookmark", async () => {
+    const result = await getBookmarkIdsFromMatcher(kolkataCtx, {
+      type: "dateBefore",
+      dateBefore: new Date("2026-12-18"),
+      inverse: false,
+    });
+    expect(result).toEqual([]);
+  });
+});
+
+describe("before: DST spring-forward boundary (America/New_York)", () => {
+  let dstCtx: AuthedContext;
+
+  beforeEach(async () => {
+    const db = getInMemoryDB(true);
+    const userId = "dst-user";
+
+    await db.insert(users).values({
+      id: userId,
+      name: "DST User",
+      email: "dst@example.com",
+      role: "user",
+      timezone: "America/New_York",
+    });
+
+    await db.insert(bookmarks).values([
+      {
+        id: "dst-b1",
+        type: BookmarkTypes.LINK,
+        userId,
+        archived: false,
+        favourited: false,
+        createdAt: new Date("2024-03-10T23:00:00Z"),
+      },
+      {
+        id: "dst-b2",
+        type: BookmarkTypes.LINK,
+        userId,
+        archived: false,
+        favourited: false,
+        // 2024-03-11T04:30:00Z = Mar 11 00:30 AM EDT — first hour after DST spring-forward
+        createdAt: new Date("2024-03-11T04:30:00Z"),
+      },
+    ]);
+
+    dstCtx = {
+      user: { id: userId, role: "user" },
+      db,
+      req: { ip: null },
+    };
+  });
+
+  it("before:2024-03-10 excludes a bookmark from the first hour of Mar 11 after DST spring-forward", async () => {
+    const result = await getBookmarkIdsFromMatcher(dstCtx, {
+      type: "dateBefore",
+      dateBefore: new Date("2024-03-10"),
+      inverse: false,
+    });
+    expect(result).toEqual(["dst-b1"]);
+  });
+});

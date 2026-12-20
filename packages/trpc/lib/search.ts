@@ -30,11 +30,23 @@ import {
   rssFeedImportsTable,
   rssFeedsTable,
   tagsOnBookmarks,
+  users,
 } from "@karakeep/db/schema";
 import { Matcher } from "@karakeep/shared/types/search";
-import { toAbsoluteDate } from "@karakeep/shared/utils/relativeDateUtils";
+import {
+  startOfDayInTimeZone,
+  toAbsoluteDate,
+} from "@karakeep/shared/utils/relativeDateUtils";
 
 import { AuthedContext } from "..";
+
+async function getUserTimezone(ctx: AuthedContext): Promise<string> {
+  const user = await ctx.db.query.users.findFirst({
+    where: eq(users.id, ctx.user.id),
+    columns: { timezone: true },
+  });
+  return user?.timezone ?? "UTC";
+}
 
 // SQLite caps expression depth at 1000 and a flat chain of N ANDs/ORs nests N
 // deep, so combine conditions as a balanced tree (depth log2(N)) instead.
@@ -226,17 +238,23 @@ export async function getBookmarksConditionFromMatcher(
       );
     }
     case "dateAfter": {
+      const tz = await getUserTimezone(ctx);
+      const d = matcher.dateAfter;
+      const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
       const comp = matcher.inverse ? lt : gte;
-      return comp(bookmarks.createdAt, matcher.dateAfter);
+      return comp(bookmarks.createdAt, startOfDayInTimeZone(dateStr, tz));
     }
     case "dateBefore": {
       // `before:<date>` is inclusive of the whole day, so compare against
       // the start of the following day.
-      const endOfDay = new Date(
-        matcher.dateBefore.getTime() + 24 * 60 * 60 * 1000,
-      );
+      const tz = await getUserTimezone(ctx);
+      const d = matcher.dateBefore;
+      const dateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+      const nextDay = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+      const nextDateStr = `${nextDay.getUTCFullYear()}-${String(nextDay.getUTCMonth() + 1).padStart(2, "0")}-${String(nextDay.getUTCDate()).padStart(2, "0")}`;
+      const startOfNextDay = startOfDayInTimeZone(nextDateStr, tz);
       const comp = matcher.inverse ? gte : lt;
-      return comp(bookmarks.createdAt, endOfDay);
+      return comp(bookmarks.createdAt, startOfNextDay);
     }
     case "age": {
       const comp = matcher.relativeDate.direction === "newer" ? gte : lt;
